@@ -1,0 +1,285 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Provider {
+  id           String   @id @default(uuid())
+  slug         String   @unique
+  name         String
+  legal_name   String?
+  website_url  String?
+  logo_url     String?
+  status       String   @default("active")
+  country_code String   @default("KZ")
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  sources Source[]
+  plans   Plan[]
+
+  @@map("providers")
+}
+
+model Source {
+  id              String    @id @default(uuid())
+  provider_id     String
+  category        String
+  url             String?
+  fetch_mode      String    @default("html")
+  schedule        String?
+  enabled         Boolean   @default(true)
+  adapter_key     String
+  adapter_version String?
+  last_run_at     DateTime?
+  last_success_at DateTime?
+  last_error_at   DateTime?
+
+  provider Provider    @relation(fields: [provider_id], references: [id])
+  runs     ScrapeRun[]
+
+  @@map("sources")
+}
+
+model Plan {
+  id              String    @id @default(uuid())
+  provider_id     String
+  category        String
+  stable_key      String
+  source_name     String
+  display_name    String?
+  source_url      String?
+  status          String    @default("active")
+  first_seen_at   DateTime  @default(now())
+  last_seen_at    DateTime  @default(now())
+  last_checked_at DateTime?
+  archived_at     DateTime?
+
+  provider      Provider       @relation(fields: [provider_id], references: [id])
+  snapshots     PlanSnapshot[]
+  change_events ChangeEvent[]
+
+  @@unique([provider_id, category, stable_key])
+  @@map("plans")
+}
+
+model PlanSnapshot {
+  id              String    @id @default(uuid())
+  plan_id         String
+  scrape_run_id   String?
+  state_hash      String
+  normalized_data Json
+  raw_data        Json?
+  valid_from      DateTime  @default(now())
+  valid_to        DateTime?
+  review_status   String    @default("pending") // pending, approved, rejected
+  created_at      DateTime  @default(now())
+
+  plan       Plan       @relation(fields: [plan_id], references: [id])
+  scrape_run ScrapeRun? @relation(fields: [scrape_run_id], references: [id])
+  prices     Price[]
+
+  changes_previous  ChangeEvent[] @relation("PreviousSnapshot")
+  changes_candidate ChangeEvent[] @relation("CandidateSnapshot")
+
+  @@map("plan_snapshots")
+}
+
+model Price {
+  id                  String    @id @default(uuid())
+  snapshot_id         String
+  price_type          String    @default("regular") // regular, promo, setup
+  amount_minor        BigInt
+  currency            String    @default("KZT")
+  billing_period      String // month, year, day
+  minimum_term_months Int?
+  vat_status          String? // included, excluded, unknown
+  promotion_starts_at DateTime?
+  promotion_ends_at   DateTime?
+  source_text         String?
+
+  snapshot PlanSnapshot @relation(fields: [snapshot_id], references: [id])
+
+  @@map("prices")
+}
+
+model ScrapeRun {
+  id                   String    @id @default(uuid())
+  source_id            String
+  status               String // success, error, running
+  started_at           DateTime  @default(now())
+  finished_at          DateTime?
+  http_status          Int?
+  items_extracted      Int?
+  items_valid          Int?
+  items_changed        Int?
+  items_pending_review Int?
+  error_code           String?
+  error_message        String?
+  metadata             Json?
+
+  source    Source         @relation(fields: [source_id], references: [id])
+  snapshots PlanSnapshot[]
+
+  @@map("scrape_runs")
+}
+
+model ChangeEvent {
+  id                    String    @id @default(uuid())
+  plan_id               String
+  previous_snapshot_id  String?
+  candidate_snapshot_id String
+  change_type           String // price_increase, price_decrease, new_plan, features_changed
+  diff                  Json
+  risk_score            Int       @default(0)
+  status                String    @default("pending") // pending, approved, rejected
+  reviewed_by           String?
+  reviewed_at           DateTime?
+  review_note           String?
+  created_at            DateTime  @default(now())
+
+  plan               Plan          @relation(fields: [plan_id], references: [id])
+  previous_snapshot  PlanSnapshot? @relation("PreviousSnapshot", fields: [previous_snapshot_id], references: [id])
+  candidate_snapshot PlanSnapshot  @relation("CandidateSnapshot", fields: [candidate_snapshot_id], references: [id])
+
+  @@map("change_events")
+}
+
+// ---------------- Редакционный модуль и AI ----------------
+
+model Article {
+  id               String    @id @default(uuid())
+  slug             String    @unique
+  type             String
+  status           String    @default("draft") // draft, pending_review, approved, published, archived
+  title            String
+  lead             String?
+  body_json        Json?
+  body_markdown    String?
+  meta_title       String?
+  meta_description String?
+  data_as_of       DateTime
+  author_id        String?
+  approved_by      String?
+  approved_at      DateTime?
+  published_at     DateTime?
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @updatedAt
+
+  fact_bundles     ArticleFactBundle[]
+  versions         ArticleVersion[]
+  publications     Publication[]
+  reviews          ArticleReview[]
+
+  @@map("articles")
+}
+
+model ArticleFactBundle {
+  id                  String    @id @default(uuid())
+  article_id          String
+  schema_version      String
+  parameters          Json
+  facts               Json
+  source_snapshot_ids String[]
+  content_hash        String
+  created_at          DateTime  @default(now())
+
+  article             Article           @relation(fields: [article_id], references: [id])
+  ai_runs             AiGenerationRun[]
+
+  @@map("article_fact_bundles")
+}
+
+model ArticleVersion {
+  id                 String    @id @default(uuid())
+  article_id         String
+  version_number     Int
+  origin             String    // human, llm_generation, llm_revision
+  structured_content Json?
+  markdown           String?
+  created_by         String?
+  created_at         DateTime  @default(now())
+
+  article            Article         @relation(fields: [article_id], references: [id])
+  reviews            ArticleReview[]
+
+  @@map("article_versions")
+}
+
+model AiGenerationRun {
+  id                   String    @id @default(uuid())
+  article_id           String?
+  fact_bundle_id       String?
+  purpose              String    // outline, draft, rewrite, review, metadata
+  provider             String    // openai, deepseek, etc.
+  model                String
+  prompt_version       String?
+  status               String    // pending, success, error
+  input_tokens         Int?
+  output_tokens        Int?
+  cached_tokens        Int?
+  estimated_cost_minor BigInt?
+  cost_currency        String?   @default("USD")
+  latency_ms           Int?
+  request_id           String?
+  error_code           String?
+  created_at           DateTime  @default(now())
+  finished_at          DateTime?
+
+  fact_bundle          ArticleFactBundle? @relation(fields: [fact_bundle_id], references: [id])
+  reviews              ArticleReview[]
+
+  @@map("ai_generation_runs")
+}
+
+model ArticleReview {
+  id                   String    @id @default(uuid())
+  article_id           String
+  article_version_id   String?
+  reviewer_type        String    // human, ai
+  verdict              String    // approve, reject, needs_work
+  issues               Json?
+  reviewer_user_id     String?
+  ai_generation_run_id String?
+  created_at           DateTime  @default(now())
+
+  article              Article          @relation(fields: [article_id], references: [id])
+  article_version      ArticleVersion?  @relation(fields: [article_version_id], references: [id])
+  ai_run               AiGenerationRun? @relation(fields: [ai_generation_run_id], references: [id])
+
+  @@map("article_reviews")
+}
+
+model EditorialTemplate {
+  id                    String    @id @default(uuid())
+  key                   String    @unique
+  name                  String
+  article_type          String
+  prompt_version        String
+  system_instructions   String
+  output_schema_version String?
+  enabled               Boolean   @default(true)
+  created_at            DateTime  @default(now())
+  updated_at            DateTime  @updatedAt
+
+  @@map("editorial_templates")
+}
+
+model Publication {
+  id             String    @id @default(uuid())
+  article_id     String
+  status         String    // scheduled, published, unpublished
+  scheduled_at   DateTime?
+  published_at   DateTime?
+  unpublished_at DateTime?
+  canonical_url  String?
+  created_at     DateTime  @default(now())
+
+  article        Article   @relation(fields: [article_id], references: [id])
+
+  @@map("publications")
+}
+

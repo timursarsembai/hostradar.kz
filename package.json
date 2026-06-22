@@ -1,0 +1,17 @@
+{
+  "name": "hostradar",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "build": "pnpm -r run build",
+    "lint": "pnpm -r run lint && cd apps/scraper && .venv/Scripts/ruff check src tests",
+    "format": "pnpm -r run format && cd apps/scraper && .venv/Scripts/ruff format src tests",
+    "typecheck": "pnpm -r run typecheck && cd apps/scraper && .venv/Scripts/mypy src tests",
+    "test": "pnpm -r run test && cd apps/scraper && .venv/Scripts/pytest",
+    "test:e2e": "pnpm -r run test:e2e"
+  },
+  "devDependencies": {
+    "prettier": "^3.2.5"
+  }
+}
